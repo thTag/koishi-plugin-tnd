@@ -1,5 +1,9 @@
 # 变更记录
 
+## 2.1.0
+
+- 支持番茄短篇分享链接（`changdunovel.com/t/...` → `short-story-share`），从 `report_params.content_id` 解析真正的 `book_id` 后下载
+
 ## 2.0.8
 
 - 支持 changdunovel.com / fqnovel.com 分享短链与 `/ug/pages/book-share?book_id=...`，自动跟随跳转解析出 book_id 后下载

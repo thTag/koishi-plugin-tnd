@@ -435,6 +435,8 @@ async function main() {
   assert.deepStrictEqual(parseMod.parseFanqieTarget('book_id=7000000000000000002'), { bookId: '7000000000000000002' })
   assert.deepStrictEqual(parseMod.parseFanqieTarget('https://changdunovel.com/t/v-UdRaZeIPE/'), { shareUrl: 'https://changdunovel.com/t/v-UdRaZeIPE/' })
   assert.deepStrictEqual(parseMod.parseFanqieTarget('https://changdunovel.com/ug/pages/book-share?book_id=7000000000000000002'), { bookId: '7000000000000000002' })
+  const storyShare = 'https://changdunovel.com/ug/pages/short-story-share?post_id=7700549531611812633&report_params=' + encodeURIComponent('{"entrance":"story_share_button","type":"story","content_type":"story","content_id":"7700511097664670744","content_id_key":"book_id"}')
+  assert.deepStrictEqual(parseMod.parseFanqieTarget(storyShare), { bookId: '7700511097664670744' })
   assert.strictEqual(parseMod.parseFanqieTarget('普通聊天 123'), null)
   const auto = await boot()
   uploads.length = 0
@@ -466,6 +468,21 @@ async function main() {
     uploads.length = 0
     replies = await auto.client.receive('推荐一部好书《测试小说乙》https://changdunovel.com/t/v-UdRaZeIPE/')
     assert.strictEqual(uploads.length, 1, '番茄分享短链未自动下载: ' + replies)
+    assert.strictEqual(uploads[0].name, '测试小说乙.txt')
+  } finally {
+    global.fetch = realFetch
+  }
+  const storyShareMock = 'https://changdunovel.com/ug/pages/short-story-share?post_id=7700549531611812633&report_params=' + encodeURIComponent('{"entrance":"story_share_button","type":"story","content_type":"story","content_id":"7000000000000000002","content_id_key":"book_id"}')
+  global.fetch = async (input, init) => {
+    if (String(input) === 'https://changdunovel.com/t/ZFpfiHwoj2A/') {
+      return new Response(null, { status: 302, headers: { location: storyShareMock } })
+    }
+    return realFetch(input, init)
+  }
+  try {
+    uploads.length = 0
+    replies = await auto.client.receive('推荐一章短篇《测试小说乙》https://changdunovel.com/t/ZFpfiHwoj2A/')
+    assert.strictEqual(uploads.length, 1, '短篇分享链接未自动下载: ' + replies)
     assert.strictEqual(uploads[0].name, '测试小说乙.txt')
   } finally {
     global.fetch = realFetch

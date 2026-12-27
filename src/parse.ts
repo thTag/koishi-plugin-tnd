@@ -29,6 +29,16 @@ export function parseFanqieTarget(input: string): FanqieTarget | null {
       const value = url.searchParams.get(key)
       if (value && /^\d{16,}$/.test(value)) return { bookId: value }
     }
+    // 短篇分享页把真正的 book_id 放在 report_params.content_id 里（content_id_key=book_id）
+    const report = url.searchParams.get('report_params')
+    if (report) {
+      try {
+        const params = JSON.parse(report)
+        const key = String(params?.content_id_key || '')
+        const contentId = String(params?.content_id || '')
+        if ((!key || /^book_?id$/i.test(key)) && /^\d{16,}$/.test(contentId)) return { bookId: contentId }
+      } catch { /* report_params 不是 JSON 时忽略 */ }
+    }
     let path = url.pathname
     try {
       path = decodeURIComponent(path)
