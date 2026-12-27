@@ -427,6 +427,39 @@ async function main() {
   replies = await noCache.client.receive('5')
   assert.strictEqual(replies.length, 0, '无缓存时不该抢数字: ' + replies)
 
+  console.log('18b. 自动识别番茄链接与 book_id')
+  const parseMod = require('../lib/parse.js')
+  assert.deepStrictEqual(parseMod.parseFanqieTarget('7000000000000000002'), { bookId: '7000000000000000002' })
+  assert.deepStrictEqual(parseMod.parseFanqieTarget('https://fanqienovel.com/page/7000000000000000002?enter_from=share'), { bookId: '7000000000000000002' })
+  assert.deepStrictEqual(parseMod.parseFanqieTarget('https://www.fanqienovel.com/reader/7000000000000000002'), { chapterId: '7000000000000000002' })
+  assert.deepStrictEqual(parseMod.parseFanqieTarget('book_id=7000000000000000002'), { bookId: '7000000000000000002' })
+  assert.strictEqual(parseMod.parseFanqieTarget('普通聊天 123'), null)
+  const auto = await boot()
+  uploads.length = 0
+  replies = await auto.client.receive('https://fanqienovel.com/page/7000000000000000002?enter_from=share')
+  assert.strictEqual(uploads.length, 1, '番茄 /page 链接未自动下载: ' + replies)
+  assert.strictEqual(uploads[0].name, '测试小说乙.txt')
+  uploads.length = 0
+  replies = await auto.client.receive('分享《测试小说甲》 https://fanqienovel.com/page/7000000000000000001 快来读')
+  assert.strictEqual(uploads.length, 1, '分享文案里的链接未自动下载: ' + replies)
+  assert.strictEqual(uploads[0].name, '测试小说甲.txt')
+  uploads.length = 0
+  replies = await auto.client.receive('7000000000000000002')
+  assert.strictEqual(uploads.length, 1, '纯 book_id 未自动下载: ' + replies)
+  assert.strictEqual(uploads[0].name, '测试小说乙.txt')
+  replies = await auto.client.receive('tnd 预览 https://fanqienovel.com/page/7000000000000000002')
+  assert.ok(replies.join('').includes('测试小说乙'), '预览不接受番茄链接: ' + replies)
+  uploads.length = 0
+  replies = await auto.client.receive('tnd 下载 https://fanqienovel.com/page/7000000000000000002 --range 1-1')
+  assert.strictEqual(uploads.length, 1, 'tnd 下载 不接受番茄链接: ' + replies)
+  assert.strictEqual(uploads[0].name, '测试小说乙.txt')
+
+  console.log('18c. 进度推送降频且不重复百分比')
+  const slow = await boot({ jobTimeout: 2500, initialWait: 50, pollInterval: 100, progressNotifyInterval: 1000 })
+  replies = await slow.client.receive('tnd 下载 7000000000000000098')
+  const progressMessages = replies.filter((r) => r.includes('正在下载'))
+  assert.strictEqual(progressMessages.length, 1, '进度推送次数异常: ' + replies.join(' | '))
+
   console.log('19. 取消下载')
   const cancelApp = await boot()
   replies = await cancelApp.client.receive('tnd 取消')

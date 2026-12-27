@@ -1,6 +1,7 @@
 import { Context, Schema, h } from 'koishi'
 import { setTimeout as sleep } from 'timers/promises'
 import { TndApi, TndError } from './api'
+import { parseFanqieTarget } from './parse'
 import type { BookItem, Job, Preview, TndConfig } from './types'
 import {
   formatBytes,
@@ -30,6 +31,7 @@ export const Config: Schema<Config> = Schema.object({
   maxSearchResults: Schema.number().default(20).min(1).max(50).description('搜索结果最大显示数量'),
   initialWait: Schema.number().default(8000).description('创建任务后首次轮询前的等待时间 (毫秒)'),
   pollInterval: Schema.number().default(5000).description('任务进度轮询间隔 (毫秒)'),
+  progressNotifyInterval: Schema.number().default(30000).min(1000).description('下载进度推送最小间隔 (毫秒)，越大越不刷屏'),
   jobTimeout: Schema.number().default(600000).description('单个任务最长等待时间 (毫秒)'),
   fileSendMaxRetries: Schema.number().default(3).min(1).description('文件发送失败最大重试次数'),
   transferMode: Schema.union([
@@ -40,6 +42,7 @@ export const Config: Schema<Config> = Schema.object({
   ] as const).default('auto').description('文件传输方式'),
   cleanupJob: Schema.boolean().default(true).description('下载完成后删除服务端任务记录（文件保留）'),
   quickDownload: Schema.boolean().default(true).description('搜索后直接回复数字即可下载'),
+  autoDownload: Schema.boolean().default(true).description('消息里直接发番茄链接或 book_id 时自动开始下载'),
   cooldown: Schema.number().default(15).description('同一用户两条下载命令的最小间隔 (秒)，0 关闭'),
   maxConcurrentJobs: Schema.number().default(3).min(1).description('全局同时进行的下载任务上限'),
   maxTextLength: Schema.number().default(1800).min(200).description('单条消息最大字符数'),
@@ -50,7 +53,6 @@ export const Config: Schema<Config> = Schema.object({
 
 const CACHE_TTL = 10 * 60 * 1000
 const CACHE_LIMIT = 200
-const PROGRESS_NOTIFY_INTERVAL = 10_000
 const FILE_EXT = ['txt', 'epub', 'pdf', 'zip']
 
 export function apply(ctx: Context, config: Config) {
@@ -112,9 +114,31 @@ export function apply(ctx: Context, config: Config) {
     return preview
   }
 
-  /** 论证 target：纯数字且超过 15 位视为 book_id，否则当搜索序号。 */
+  /** 解析番茄 /reader/<chapterId> 链接：抓取阅读页拿到真正的 book_id。 */
+  async function resolveReaderBookId(chapterId: string): Promise<string> {
+    let res: Response
+    try {
+      res = await fetch(`https://fanqienovel.com/reader/${chapterId}`, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36' },
+        signal: AbortSignal.timeout(15000),
+      })
+    } catch (e: any) {
+      throw new TndError(`无法访问番茄章节页解析 book_id：${e.message}`)
+    }
+    if (!res.ok) throw new TndError(`无法打开番茄章节页（HTTP ${res.status}），请改用 /page/<book_id> 链接`)
+    const html = await res.text()
+    const match = html.match(/["']?book_?id["']?\s*[:=]\s*["']?(\d{16,})/i)
+    if (!match) throw new TndError('无法从番茄章节链接解析出 book_id，请改用 /page/<book_id> 链接')
+    return match[1]
+  }
+
+  /** 解析 target：番茄链接/book_id，或搜索序号。 */
   async function resolveTarget(session: any, target: string): Promise<BookItem | Preview> {
-    if (/^\d{16,}$/.test(target)) return getPreview(target)
+    const text = String(target ?? '').trim()
+    const parsed = parseFanqieTarget(text)
+    if (parsed?.bookId) return getPreview(parsed.bookId)
+    if (parsed?.chapterId) return getPreview(await resolveReaderBookId(parsed.chapterId))
+    if (/fanqienovel\.com/i.test(text)) throw new TndError('无法识别这个番茄链接，请使用 /page/<book_id> 或 /reader/<chapterId> 链接')
     const cached = cacheGet(searchCache, String(session?.userId || 'global'))
     if (!cached?.items?.length) throw new TndError('未找到搜索结果，请先使用 tnd 搜索')
     const index = parseInt(target, 10)
@@ -162,8 +186,10 @@ export function apply(ctx: Context, config: Config) {
   /** 轮询任务直到结束；返回最终 Job。 */
   async function waitForJob(session: any, userId: string, jobId: number, options: { format?: string; name?: string }) {
     const deadline = Date.now() + config.jobTimeout
+    const progressInterval = Math.max(config.progressNotifyInterval ?? 30_000, 1000)
     let lastNotify = Date.now()
     let lastSaved = -1
+    let lastPct = -1
     let lastState = ''
     let nameChosen = false
     let formatChosen = false
@@ -208,8 +234,11 @@ export function apply(ctx: Context, config: Config) {
       if (state === 'canceled') throw new TndError('任务已被取消')
 
       const saved = job.progress?.saved_chapters || 0
-      if (saved !== lastSaved && Date.now() - lastNotify > PROGRESS_NOTIFY_INTERVAL) {
+      const total = job.progress?.chapter_total || 0
+      const pct = total ? Math.round((saved / total) * 100) : 0
+      if (saved > 0 && saved !== lastSaved && pct !== lastPct && Date.now() - lastNotify >= progressInterval) {
         lastSaved = saved
+        lastPct = pct
         lastNotify = Date.now()
         await session.send(progressLine(job)).catch(() => {})
       }
@@ -424,11 +453,15 @@ export function apply(ctx: Context, config: Config) {
     return `🛑 已取消任务 #${active.id}，不再等待下载`
   })
 
-  // 搜索后直接回数字即可下载
-  if (config.quickDownload) {
+  // 自动识别番茄链接/book_id，以及搜索后直接回数字下载
+  if (config.quickDownload || config.autoDownload !== false) {
     ctx.middleware(async (session, next) => {
       const text = session.content?.trim()
-      if (!text || !/^\d{1,2}$/.test(text)) return next()
+      if (!text) return next()
+      if (config.autoDownload !== false && !/^[/!.]?tnd(?:\s|$)/i.test(text) && parseFanqieTarget(text)) {
+        return runDownload(session, text)
+      }
+      if (!config.quickDownload || !/^\d{1,2}$/.test(text)) return next()
       const cached = cacheGet(searchCache, String(session.userId || 'global'))
       if (!cached?.items?.length) return next()
       const index = parseInt(text, 10)

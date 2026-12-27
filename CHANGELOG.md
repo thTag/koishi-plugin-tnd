@@ -1,5 +1,11 @@
 # 变更记录
 
+## 2.0.7
+
+- 自动识别番茄小说链接或 book_id，直接发 `/page/<book_id>`、`/reader/<chapterId>` 链接或 book_id 即可开始下载；`tnd 下载`/`tnd 预览` 也支持这些输入
+- 新增 `autoDownload` 开关（默认开启）
+- 下载进度推送默认改为至少间隔 30 秒且仅在百分比变化时发送，新增 `progressNotifyInterval` 配置项
+
 ## 2.0.6
 
 - 适配 TND v2.4.17+ 的 Web 加固：Host 白名单、Origin 校验与 `TOMATO_WEB_TRUSTED_PROXIES` 的 403 原因翻成可照做的提示，不再只说“返回 403”

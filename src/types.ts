@@ -4,11 +4,13 @@ export interface TndConfig {
   maxSearchResults: number
   initialWait: number
   pollInterval: number
+  progressNotifyInterval?: number
   jobTimeout: number
   fileSendMaxRetries: number
   transferMode: 'auto' | 'url' | 'file' | 'base64'
   cleanupJob: boolean
   quickDownload: boolean
+  autoDownload?: boolean
   cooldown: number
   maxConcurrentJobs: number
   maxTextLength: number
