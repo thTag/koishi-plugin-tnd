@@ -42,7 +42,7 @@ export const Config: Schema<Config> = Schema.object({
   ] as const).default('auto').description('文件传输方式'),
   cleanupJob: Schema.boolean().default(true).description('下载完成后删除服务端任务记录（文件保留）'),
   quickDownload: Schema.boolean().default(true).description('搜索后直接回复数字即可下载'),
-  autoDownload: Schema.boolean().default(true).description('消息里直接发番茄链接或 book_id 时自动开始下载'),
+  autoDownload: Schema.boolean().default(true).description('消息里直接发番茄链接/分享短链或 book_id 时自动开始下载'),
   cooldown: Schema.number().default(15).description('同一用户两条下载命令的最小间隔 (秒)，0 关闭'),
   maxConcurrentJobs: Schema.number().default(3).min(1).description('全局同时进行的下载任务上限'),
   maxTextLength: Schema.number().default(1800).min(200).description('单条消息最大字符数'),
@@ -132,13 +132,51 @@ export function apply(ctx: Context, config: Config) {
     return match[1]
   }
 
+  /** 跟进番茄分享短链（changdunovel.com/t/...、fqnovel.com/...）的跳转，直到拿到 book_id。 */
+  async function resolveShareBookId(shareUrl: string): Promise<string> {
+    let current = shareUrl
+    for (let step = 0; step < 5; step++) {
+      const parsed = parseFanqieTarget(current)
+      if (parsed?.bookId) return parsed.bookId
+      if (parsed?.chapterId) return resolveReaderBookId(parsed.chapterId)
+      let res: Response
+      try {
+        res = await fetch(current, {
+          redirect: 'manual',
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36',
+          },
+          signal: AbortSignal.timeout(15000),
+        })
+      } catch (e: any) {
+        throw new TndError(`无法访问番茄分享链接：${e.message}`)
+      }
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location')
+        if (!location) break
+        current = new URL(location, current).href
+        continue
+      }
+      if (!res.ok) throw new TndError(`番茄分享链接返回 HTTP ${res.status}`)
+      const html = await res.text()
+      const match = html.match(/["']?book_?id["']?\s*[:=]\s*["']?(\d{16,})/i)
+      if (match) return match[1]
+      const fromUrl = parseFanqieTarget(current)
+      if (fromUrl?.bookId) return fromUrl.bookId
+      if (fromUrl?.chapterId) return resolveReaderBookId(fromUrl.chapterId)
+      break
+    }
+    throw new TndError('无法解析番茄分享链接，请改用 /page/<book_id> 链接或直接发 book_id')
+  }
+
   /** 解析 target：番茄链接/book_id，或搜索序号。 */
   async function resolveTarget(session: any, target: string): Promise<BookItem | Preview> {
     const text = String(target ?? '').trim()
     const parsed = parseFanqieTarget(text)
     if (parsed?.bookId) return getPreview(parsed.bookId)
     if (parsed?.chapterId) return getPreview(await resolveReaderBookId(parsed.chapterId))
-    if (/fanqienovel\.com/i.test(text)) throw new TndError('无法识别这个番茄链接，请使用 /page/<book_id> 或 /reader/<chapterId> 链接')
+    if (parsed?.shareUrl) return getPreview(await resolveShareBookId(parsed.shareUrl))
+    if (/(?:fanqienovel|changdunovel|fqnovel)\.com/i.test(text)) throw new TndError('无法识别这个番茄链接，请使用 /page/<book_id>、/reader/<chapterId> 链接或直接发 book_id')
     const cached = cacheGet(searchCache, String(session?.userId || 'global'))
     if (!cached?.items?.length) throw new TndError('未找到搜索结果，请先使用 tnd 搜索')
     const index = parseInt(target, 10)

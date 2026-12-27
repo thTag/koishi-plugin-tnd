@@ -1,11 +1,14 @@
 export interface FanqieTarget {
   bookId?: string
   chapterId?: string
+  /** 需要先跟随跳转才能拿到 book_id 的番茄分享短链 */
+  shareUrl?: string
 }
 
 /**
  * 从用户输入里识别番茄小说的链接或 book_id。
  * 支持：纯数字 book_id、/page/<book_id>、/book/<book_id>、/reader/<chapterId>、
+ * changdunovel.com / fqnovel.com 的分享短链、/ug/pages/book-share?book_id=...、
  * URL 里的 book_id 查询参数，以及带分享文案的整段消息。识别不了返回 null。
  */
 export function parseFanqieTarget(input: string): FanqieTarget | null {
@@ -13,7 +16,7 @@ export function parseFanqieTarget(input: string): FanqieTarget | null {
   if (!text) return null
   if (/^\d{16,}$/.test(text)) return { bookId: text }
 
-  const urlMatch = text.match(/(?:https?:\/\/)?(?:[a-z0-9-]+\.)*fanqienovel\.com\/[^\s"'<>，。！？；、）】]+/i)
+  const urlMatch = text.match(/(?:https?:\/\/)?(?:[a-z0-9-]+\.)*(?:fanqienovel|changdunovel|fqnovel)\.com\/[^\s"'<>，。！？；、）】]+/i)
   if (urlMatch) {
     const raw = urlMatch[0].replace(/[.,;!?)\]]+$/, '')
     let url: URL
@@ -36,7 +39,8 @@ export function parseFanqieTarget(input: string): FanqieTarget | null {
     if (reader) return { chapterId: reader[1] }
     const any = path.match(/\/(\d{16,})(?:\/|$)/)
     if (any) return { bookId: any[1] }
-    return null
+    // 分享短链（如 changdunovel.com/t/v-xxxx/）需要跟随跳转才能拿到 book_id
+    return { shareUrl: url.href }
   }
 
   const explicit = text.match(/(?:book[_ -]?id|item[_ -]?id)\s*[=:：]\s*(\d{16,})/i)

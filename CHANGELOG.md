@@ -1,5 +1,9 @@
 # 变更记录
 
+## 2.0.8
+
+- 支持 changdunovel.com / fqnovel.com 分享短链与 `/ug/pages/book-share?book_id=...`，自动跟随跳转解析出 book_id 后下载
+
 ## 2.0.7
 
 - 自动识别番茄小说链接或 book_id，直接发 `/page/<book_id>`、`/reader/<chapterId>` 链接或 book_id 即可开始下载；`tnd 下载`/`tnd 预览` 也支持这些输入

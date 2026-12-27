@@ -433,6 +433,8 @@ async function main() {
   assert.deepStrictEqual(parseMod.parseFanqieTarget('https://fanqienovel.com/page/7000000000000000002?enter_from=share'), { bookId: '7000000000000000002' })
   assert.deepStrictEqual(parseMod.parseFanqieTarget('https://www.fanqienovel.com/reader/7000000000000000002'), { chapterId: '7000000000000000002' })
   assert.deepStrictEqual(parseMod.parseFanqieTarget('book_id=7000000000000000002'), { bookId: '7000000000000000002' })
+  assert.deepStrictEqual(parseMod.parseFanqieTarget('https://changdunovel.com/t/v-UdRaZeIPE/'), { shareUrl: 'https://changdunovel.com/t/v-UdRaZeIPE/' })
+  assert.deepStrictEqual(parseMod.parseFanqieTarget('https://changdunovel.com/ug/pages/book-share?book_id=7000000000000000002'), { bookId: '7000000000000000002' })
   assert.strictEqual(parseMod.parseFanqieTarget('普通聊天 123'), null)
   const auto = await boot()
   uploads.length = 0
@@ -453,6 +455,21 @@ async function main() {
   replies = await auto.client.receive('tnd 下载 https://fanqienovel.com/page/7000000000000000002 --range 1-1')
   assert.strictEqual(uploads.length, 1, 'tnd 下载 不接受番茄链接: ' + replies)
   assert.strictEqual(uploads[0].name, '测试小说乙.txt')
+  const realFetch = global.fetch
+  global.fetch = async (input, init) => {
+    if (String(input) === 'https://changdunovel.com/t/v-UdRaZeIPE/') {
+      return new Response(null, { status: 302, headers: { location: 'https://changdunovel.com/ug/pages/book-share?share_type=11&book_id=7000000000000000002' } })
+    }
+    return realFetch(input, init)
+  }
+  try {
+    uploads.length = 0
+    replies = await auto.client.receive('推荐一部好书《测试小说乙》https://changdunovel.com/t/v-UdRaZeIPE/')
+    assert.strictEqual(uploads.length, 1, '番茄分享短链未自动下载: ' + replies)
+    assert.strictEqual(uploads[0].name, '测试小说乙.txt')
+  } finally {
+    global.fetch = realFetch
+  }
 
   console.log('18c. 进度推送降频且不重复百分比')
   const slow = await boot({ jobTimeout: 2500, initialWait: 50, pollInterval: 100, progressNotifyInterval: 1000 })
