@@ -441,6 +441,8 @@ async function main() {
   const auto = await boot()
   uploads.length = 0
   replies = await auto.client.receive('https://fanqienovel.com/page/7000000000000000002?enter_from=share')
+  assert.strictEqual(replies[0], '检测到番茄小说链接，正在解析', '番茄链接解析提示未最先发送: ' + replies.join(' | '))
+  assert.ok(replies.findIndex((r) => r.includes('已创建任务')) > 0, '解析提示应在创建任务之前')
   assert.strictEqual(uploads.length, 1, '番茄 /page 链接未自动下载: ' + replies)
   assert.strictEqual(uploads[0].name, '测试小说乙.txt')
   uploads.length = 0
@@ -487,12 +489,20 @@ async function main() {
   } finally {
     global.fetch = realFetch
   }
+  const quietLink = await boot({ linkNotice: false })
+  uploads.length = 0
+  replies = await quietLink.client.receive('https://fanqienovel.com/page/7000000000000000002?enter_from=share')
+  assert.strictEqual(uploads.length, 1, '关闭解析提示后未下载: ' + replies)
+  assert.ok(!replies.some((r) => r.includes('检测到番茄小说链接')), 'linkNotice=false 仍发送解析提示: ' + replies)
 
   console.log('18c. 进度推送降频且不重复百分比')
   const slow = await boot({ jobTimeout: 2500, initialWait: 50, pollInterval: 100, progressNotifyInterval: 1000 })
   replies = await slow.client.receive('tnd 下载 7000000000000000098')
   const progressMessages = replies.filter((r) => r.includes('正在下载'))
   assert.strictEqual(progressMessages.length, 1, '进度推送次数异常: ' + replies.join(' | '))
+  const quietProgress = await boot({ jobTimeout: 1500, initialWait: 50, pollInterval: 100, progressNotifyInterval: 1000, progressNotify: false })
+  replies = await quietProgress.client.receive('tnd 下载 7000000000000000098')
+  assert.ok(!replies.some((r) => r.includes('正在下载')), 'progressNotify=false 仍推送进度: ' + replies.join(' | '))
 
   console.log('19. 取消下载')
   const cancelApp = await boot()

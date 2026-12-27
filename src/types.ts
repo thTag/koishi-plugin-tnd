@@ -11,6 +11,9 @@ export interface TndConfig {
   cleanupJob: boolean
   quickDownload: boolean
   autoDownload?: boolean
+  linkNotice?: boolean
+  linkNoticeText?: string
+  progressNotify?: boolean
   cooldown: number
   maxConcurrentJobs: number
   maxTextLength: number

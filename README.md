@@ -72,6 +72,9 @@ plugins:
     maxConcurrentJobs: 3             # 全局并发任务上限
     quickDownload: true              # 搜索后直接回数字即可下载
     autoDownload: true               # 消息里直接发番茄链接/book_id 时自动下载
+    linkNotice: true                 # 检测到番茄链接先发送解析提示
+    linkNoticeText: 检测到番茄小说链接，正在解析
+    progressNotify: true             # 是否推送下载进度，关闭后只在完成/失败时回复
     maxTextLength: 1800              # 单条消息字符上限
     enableImage: false               # 搜索结果渲染成图片（需 puppeteer）
     imageWidth: 800

@@ -1,5 +1,10 @@
 # 变更记录
 
+## 2.1.1
+
+- 检测到番茄链接时先发送「检测到番茄小说链接，正在解析」，再执行解析/下载
+- 新增 `linkNotice`（是否发送解析提示）、`linkNoticeText`（提示文本）、`progressNotify`（是否推送进度）配置项
+
 ## 2.1.0
 
 - 支持番茄短篇分享链接（`changdunovel.com/t/...` → `short-story-share`），从 `report_params.content_id` 解析真正的 `book_id` 后下载

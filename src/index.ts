@@ -30,7 +30,7 @@ export const Config: Schema<Config> = Schema.object({
   apiPassword: Schema.string().description('TND 服务密码锁密码（TOMATO_WEB_PASSWORD），服务未加锁时留空'),
   maxSearchResults: Schema.number().default(20).min(1).max(50).description('搜索结果最大显示数量'),
   initialWait: Schema.number().default(8000).description('创建任务后首次轮询前的等待时间 (毫秒)'),
-  pollInterval: Schema.number().default(5000).description('任务进度轮询间隔 (毫秒)'),
+  pollInterval: Schema.number().default(5000).description('进度查询频率：向 TND 查询任务进度的间隔 (毫秒)'),
   progressNotifyInterval: Schema.number().default(30000).min(1000).description('下载进度推送最小间隔 (毫秒)，越大越不刷屏'),
   jobTimeout: Schema.number().default(600000).description('单个任务最长等待时间 (毫秒)'),
   fileSendMaxRetries: Schema.number().default(3).min(1).description('文件发送失败最大重试次数'),
@@ -43,6 +43,9 @@ export const Config: Schema<Config> = Schema.object({
   cleanupJob: Schema.boolean().default(true).description('下载完成后删除服务端任务记录（文件保留）'),
   quickDownload: Schema.boolean().default(true).description('搜索后直接回复数字即可下载'),
   autoDownload: Schema.boolean().default(true).description('消息里直接发番茄链接/分享短链或 book_id 时自动开始下载'),
+  linkNotice: Schema.boolean().default(true).description('检测到番茄链接时先发送一条解析提示'),
+  linkNoticeText: Schema.string().default('检测到番茄小说链接，正在解析').description('解析提示的文本（linkNotice 开启时生效）'),
+  progressNotify: Schema.boolean().default(true).description('是否推送下载进度（关闭后只在完成或失败时回复）'),
   cooldown: Schema.number().default(15).description('同一用户两条下载命令的最小间隔 (秒)，0 关闭'),
   maxConcurrentJobs: Schema.number().default(3).min(1).description('全局同时进行的下载任务上限'),
   maxTextLength: Schema.number().default(1800).min(200).description('单条消息最大字符数'),
@@ -170,6 +173,14 @@ export function apply(ctx: Context, config: Config) {
   }
 
   /** 解析 target：番茄链接/book_id，或搜索序号。 */
+  async function notifyLinkDetected(session: any, target: string) {
+    if (config.linkNotice === false) return
+    const text = String(target ?? '').trim()
+    if (!/(?:fanqienovel|changdunovel|fqnovel)\.com/i.test(text)) return
+    if (!parseFanqieTarget(text)) return
+    await session?.send(config.linkNoticeText || '检测到番茄小说链接，正在解析').catch(() => {})
+  }
+
   async function resolveTarget(session: any, target: string): Promise<BookItem | Preview> {
     const text = String(target ?? '').trim()
     const parsed = parseFanqieTarget(text)
@@ -274,7 +285,7 @@ export function apply(ctx: Context, config: Config) {
       const saved = job.progress?.saved_chapters || 0
       const total = job.progress?.chapter_total || 0
       const pct = total ? Math.round((saved / total) * 100) : 0
-      if (saved > 0 && saved !== lastSaved && pct !== lastPct && Date.now() - lastNotify >= progressInterval) {
+      if (config.progressNotify !== false && saved > 0 && saved !== lastSaved && pct !== lastPct && Date.now() - lastNotify >= progressInterval) {
         lastSaved = saved
         lastPct = pct
         lastNotify = Date.now()
@@ -379,6 +390,7 @@ export function apply(ctx: Context, config: Config) {
   previewCmd.example('tnd 预览 1')
   previewCmd.action(async ({ session }, target) => {
     if (!target) return '用法：tnd 预览 <序号|book_id>'
+    await notifyLinkDetected(session, target)
     try {
       const book = await resolveTarget(session, target)
       const preview = 'book_name' in book ? book : await getPreview(book.book_id)
@@ -394,6 +406,7 @@ export function apply(ctx: Context, config: Config) {
   // ========== 下载 ==========
   async function runDownload(session: any, target: string, options: any = {}) {
     if (!target) return '用法：tnd 下载 序号 [--range 1-50]'
+    await notifyLinkDetected(session, target)
     const userId = String(session?.userId || 'global')
 
     try {
