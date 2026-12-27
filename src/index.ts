@@ -47,7 +47,7 @@ export const Config: Schema<Config> = Schema.object({
   linkNoticeText: Schema.string().default('检测到番茄小说链接，正在解析').description('解析提示的文本（linkNotice 开启时生效）'),
   progressNotify: Schema.boolean().default(true).description('是否推送下载进度（关闭后只在完成或失败时回复）'),
   cooldown: Schema.number().default(15).description('同一用户两条下载命令的最小间隔 (秒)，0 关闭'),
-  maxConcurrentJobs: Schema.number().default(3).min(1).description('全局同时进行的下载任务上限；同一用户始终串行排队，设为 1 则所有用户也串行'),
+  maxConcurrentJobs: Schema.number().default(1).min(1).description('全局并行下载数；TND 2.4.17+ / 2.5.x 服务端只允许 1 个活跃任务，插件会自动串行'),
   maxTextLength: Schema.number().default(1800).min(200).description('单条消息最大字符数'),
   enableImage: Schema.boolean().default(false).description('将搜索结果渲染为图片（需要 koishi-plugin-puppeteer）'),
   imageWidth: Schema.number().default(800).description('图片宽度'),
@@ -63,9 +63,10 @@ export function apply(ctx: Context, config: Config) {
   const searchCache = new Map<string, { items: BookItem[]; at: number }>()
   const previewCache = new Map<string, { preview: Preview; at: number }>()
   const lastUsed = new Map<string, number>()
-  // 同一用户串行下载：当前任务占用 busyUsers，后续任务进 downloadQueues 排队
+  // 下载任务统一排队；TND 2.5.x 服务端只允许一个活跃任务，插件按版本自动串行
+  const pendingDownloads: { session: any; target: string; options: any; userId: string }[] = []
   const busyUsers = new Set<string>()
-  const downloadQueues = new Map<string, { session: any; target: string; options: any }[]>()
+  let activeDownloads = 0
   // 用户 -> 正在跑的任务，供 tnd 取消 使用
   const activeJobs = new Map<string, { id: number; cancelled: boolean }>()
   let runningJobs = 0
@@ -406,16 +407,22 @@ export function apply(ctx: Context, config: Config) {
   })
 
   // ========== 下载 ==========
+  function maxConcurrentDownloads() {
+    const configured = Math.max(config.maxConcurrentJobs || 1, 1)
+    const match = api.serverVersion?.match(/^v?(\d+)\.(\d+)\.(\d+)/)
+    if (!match) return 1
+    const [major, minor, patch] = match.slice(1, 4).map(Number)
+    // TND 2.4.17 起 /api/jobs 只允许一个 Queued/Running 任务，客户端必须串行
+    if (major > 2 || (major === 2 && (minor > 4 || (minor === 4 && patch >= 17)))) return 1
+    return configured
+  }
+
   async function executeDownload(session: any, target: string, options: any = {}, fromQueue = false) {
     const userId = String(session?.userId || 'global')
 
     try {
       await notifyLinkDetected(session, target)
       if (!fromQueue) guardCooldown(userId)
-      if (runningJobs >= config.maxConcurrentJobs) {
-        if (!fromQueue) throw new TndError('当前下载任务已满，请稍后再试')
-        while (runningJobs >= config.maxConcurrentJobs) await sleep(300)
-      }
 
       const resolved = await resolveTarget(session, target)
       const preview = 'book_name' in resolved ? resolved : null
@@ -477,38 +484,51 @@ export function apply(ctx: Context, config: Config) {
     }
   }
 
-  /** 依次处理某用户排队的下载任务。 */
-  async function drainDownloadQueue(userId: string) {
-    try {
-      while (true) {
-        const queue = downloadQueues.get(userId)
-        if (!queue?.length) break
-        const task = queue.shift()!
-        if (!queue.length) downloadQueues.delete(userId)
-        const result = await executeDownload(task.session, task.target, task.options, true)
-        if (result) await task.session?.send(result).catch(() => {})
-      }
-    } finally {
-      busyUsers.delete(userId)
+  /** 按可用并发槽和用户串行约束启动排队任务。 */
+  function scheduleDownloads() {
+    const limit = maxConcurrentDownloads()
+    while (activeDownloads < limit) {
+      const index = pendingDownloads.findIndex((task) => !busyUsers.has(task.userId))
+      if (index < 0) break
+      const [task] = pendingDownloads.splice(index, 1)
+      activeDownloads++
+      busyUsers.add(task.userId)
+      void (async () => {
+        let result: any
+        try {
+          result = await executeDownload(task.session, task.target, task.options, true)
+        } catch (e: any) {
+          result = `下载失败: ${e.message}`
+        }
+        try {
+          if (result) await task.session?.send(result).catch(() => {})
+        } finally {
+          activeDownloads = Math.max(activeDownloads - 1, 0)
+          busyUsers.delete(task.userId)
+          scheduleDownloads()
+        }
+      })()
     }
   }
 
   async function runDownload(session: any, target: string, options: any = {}) {
     if (!target) return '用法：tnd 下载 序号 [--range 1-50]'
     const userId = String(session?.userId || 'global')
-    if (busyUsers.has(userId)) {
-      const queue = downloadQueues.get(userId) || []
-      queue.push({ session, target, options })
-      downloadQueues.set(userId, queue)
-      return `📚 已加入下载队列（前面还有 ${queue.length} 个任务），当前任务完成后会自动开始`
+    if (activeDownloads >= maxConcurrentDownloads() || pendingDownloads.length || busyUsers.has(userId)) {
+      pendingDownloads.push({ session, target, options, userId })
+      const ahead = pendingDownloads.length - 1 + activeDownloads
+      scheduleDownloads()
+      return `📚 已加入下载队列（前面还有 ${ahead} 个任务），当前任务完成后会自动开始`
     }
+    activeDownloads++
     busyUsers.add(userId)
     let result: any
     try {
       result = await executeDownload(session, target, options)
     } finally {
-      if (downloadQueues.get(userId)?.length) void drainDownloadQueue(userId)
-      else busyUsers.delete(userId)
+      activeDownloads = Math.max(activeDownloads - 1, 0)
+      busyUsers.delete(userId)
+      scheduleDownloads()
     }
     return result
   }

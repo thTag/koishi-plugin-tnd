@@ -26,6 +26,8 @@ export interface BookItem {
   book_id: string
   title: string
   author?: string
+  /** 搜索接口返回的字数（用于估算体积） */
+  word_count?: number
 }
 
 export interface Preview {

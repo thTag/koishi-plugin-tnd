@@ -16,6 +16,8 @@ export class TndApi {
   private loginPromise: Promise<boolean> | null = null
   private locked: boolean | null = null
   private resolved: string | null = null
+  /** 服务端版本，用于适配 TND 单活跃任务限制。 */
+  serverVersion?: string
 
   constructor(private ctx: Context, private config: TndConfig) {
     this.base = config.apiBase.trim().replace(/\/+$/, '')
@@ -190,7 +192,9 @@ export class TndApi {
   }
 
   async status(): Promise<ServiceStatus> {
-    return this.json<ServiceStatus>('/api/status')
+    const status = await this.json<ServiceStatus>('/api/status')
+    if (status.version) this.serverVersion = status.version
+    return status
   }
 
   async fullConfig(): Promise<FullConfig> {
@@ -199,11 +203,19 @@ export class TndApi {
 
   async search(keyword: string): Promise<BookItem[]> {
     const data = await this.json<{ items?: any[] }>(`/api/search?q=${encodeURIComponent(keyword)}`)
-    return (data.items || []).map((item) => ({
-      book_id: String(item.book_id),
-      title: String(item.book_name || item.title || ''),
-      author: item.author ? String(item.author) : undefined,
-    }))
+    return (data.items || []).map((item) => {
+      const raw = item.raw && typeof item.raw === 'object' ? item.raw : {}
+      const words = Number(
+        item.word_count ?? item.wordCount ?? item.word_number ?? item.wordNumber
+        ?? raw.word_number ?? raw.word_count ?? raw.wordCount ?? raw.wordNumber ?? 0,
+      )
+      return {
+        book_id: String(item.book_id),
+        title: String(item.book_name || item.title || ''),
+        author: item.author ? String(item.author) : undefined,
+        word_count: Number.isFinite(words) && words > 0 ? words : undefined,
+      }
+    })
   }
 
   async preview(bookId: string): Promise<Preview> {

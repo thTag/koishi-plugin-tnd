@@ -44,6 +44,7 @@ export function textResult(items: BookItem[], keyword: string, maxResults: numbe
   shown.forEach((item, index) => {
     msg += `${index + 1}. ${item.title}\n`
     if (item.author) msg += `   作者：${item.author}\n`
+    if (item.word_count) msg += `   字数：${item.word_count} · 预计大小：约 ${formatBytes(item.word_count * 3)}\n`
     msg += `   ID: ${item.book_id}\n\n`
   })
   if (items.length > maxResults) msg += `... 仅展示前 ${maxResults} 本。\n`
@@ -53,10 +54,11 @@ export function textResult(items: BookItem[], keyword: string, maxResults: numbe
 
 export function markdownResult(items: BookItem[], keyword: string, maxResults: number) {
   const shown = items.slice(0, maxResults)
-  let md = `## 🔍 搜索「${keyword}」\n> 共找到 ${items.length} 本\n\n| 序号 | 书名 | 作者 |\n|:---:|:---|:---|\n`
+  let md = `## 🔍 搜索「${keyword}」\n> 共找到 ${items.length} 本\n\n| 序号 | 书名 | 作者 | 大小 |\n|:---:|:---|:---|:---|\n`
   shown.forEach((item, index) => {
     const title = item.title.length > 15 ? item.title.slice(0, 15) + '…' : item.title
-    md += `| ${index + 1} | ${title} | ${item.author || '未知'} |\n`
+    const size = item.word_count ? `约 ${formatBytes(item.word_count * 3)}` : '-'
+    md += `| ${index + 1} | ${title} | ${item.author || '未知'} | ${size} |\n`
   })
   if (items.length > maxResults) md += `\n> ⚠️ 仅展示前 ${maxResults} 本`
   md += '\n\n💡 回复 `tnd 下载 <序号>` 下载'
@@ -103,7 +105,8 @@ export function previewText(preview: Preview) {
     preview.author ? `作者：${preview.author}` : '',
     preview.category ? `分类：${preview.category}` : '',
     preview.chapter_count ? `章节：${preview.chapter_count}` : '',
-    preview.word_count ? `字数：${preview.word_count}（约 ${formatBytes(preview.word_count * 3)}）` : '',
+    preview.word_count ? `字数：${preview.word_count}` : '',
+    preview.word_count ? `预计大小：约 ${formatBytes(preview.word_count * 3)}（TXT）` : '',
     preview.finished ? '状态：完结' : '状态：连载中',
     typeof preview.score === 'number' ? `评分：${preview.score.toFixed(1)}` : '',
     preview.description ? `\n${preview.description.slice(0, 300)}` : '',
@@ -125,8 +128,8 @@ th{background:#f8f9fa;color:#2c3e50}
 .footer{padding:12px 24px;background:#f8f9fa;color:#7f8c8d;font-size:.8rem;text-align:center;border-top:1px solid #eee}
 </style></head><body><div class="container">
 <div class="header"><h2>🔍 搜索「${escapeHtml(keyword)}」</h2><p>共找到 ${items.length} 本小说，请回复序号下载</p></div>
-<table><thead><tr><th>序号</th><th>书名</th><th>作者</th><th>小说ID</th></tr></thead><tbody>
-${items.map((item, index) => `<tr><td><b>${index + 1}</b></td><td>${escapeHtml(item.title)}</td><td>${escapeHtml(item.author || '未知')}</td><td class="book-id">${escapeHtml(item.book_id)}</td></tr>`).join('')}
+<table><thead><tr><th>序号</th><th>书名</th><th>作者</th><th>大小（预估）</th><th>小说ID</th></tr></thead><tbody>
+${items.map((item, index) => `<tr><td><b>${index + 1}</b></td><td>${escapeHtml(item.title)}</td><td>${escapeHtml(item.author || '未知')}</td><td>${item.word_count ? '约 ' + formatBytes(item.word_count * 3) : '-'}</td><td class="book-id">${escapeHtml(item.book_id)}</td></tr>`).join('')}
 </tbody></table><div class="footer">💡 使用 tnd 下载 &lt;序号&gt; 下载</div>
 </div></body></html>`
 
@@ -180,7 +183,7 @@ body{font-family:system-ui,'Segoe UI',sans-serif;padding:16px;background:#f5f5f5
 h2{margin:0 0 8px} .meta{color:#666;font-size:.85rem;margin-bottom:12px}
 .desc{background:#fff;border-radius:12px;padding:16px;line-height:1.7;white-space:pre-wrap}
 </style></head><body><h2>${escapeHtml(preview.book_name)}</h2>
-<div class="meta">${escapeHtml(preview.author || '')} · ${preview.chapter_count || 0} 章 · ${preview.finished ? '完结' : '连载中'}</div>
+<div class="meta">${escapeHtml(preview.author || '')} · ${preview.chapter_count || 0} 章 · ${preview.finished ? '完结' : '连载中'}${preview.word_count ? ' · 约 ' + escapeHtml(formatBytes(preview.word_count * 3)) : ''}</div>
 <div class="desc">${escapeHtml(preview.description || '（无简介）')}</div></body></html>`)
     return (await page.screenshot({ type: 'png', timeout: 15000 })) as Buffer
   })

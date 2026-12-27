@@ -69,7 +69,7 @@ plugins:
     transferMode: auto               # auto | url | file | base64
     cleanupJob: true                 # 完成后删除服务端任务记录
     cooldown: 15                     # 同用户下载冷却 (秒)，0 关闭
-    maxConcurrentJobs: 3             # 全局并发任务上限
+    maxConcurrentJobs: 1             # 并行下载数；TND 2.4.17+ / 2.5.x 只允许 1 个活跃任务
     quickDownload: true              # 搜索后直接回数字即可下载
     autoDownload: true               # 消息里直接发番茄链接/book_id 时自动下载
     linkNotice: true                 # 检测到番茄链接先发送解析提示
@@ -102,10 +102,10 @@ plugins:
 | `tnd 下载 1 --range 1-50` | 只下载指定章节 |
 | `tnd 下载 1 --name 我的书` | 自定义发送的文件名 |
 | 搜索后直接回 `1` | 等价于 `tnd 下载 1`（10 分钟内有效，`quickDownload` 可关） |
-| 同一用户连续发多本书 | 自动排队串行下载，完成一本接着下一本 |
+| 连续发多本书 | 自动排队（TND 2.5.x 全局串行），完成一本接着下一本 |
 | `tnd 取消` | 取消自己正在进行的下载，约 0.25 秒内生效并释放并发槽 |
 
-下载过程中会按轮询间隔播报进度，完成后自动发送 txt/epub/pdf（散装模式打成 zip），完成提示会带上文件实际大小；`tnd 预览` 也会显示字数与预估体积。
+下载过程中会按轮询间隔播报进度，完成后自动发送 txt/epub/pdf（散装模式打成 zip），完成提示会带上文件实际大小；`tnd 搜索` 和 `tnd 预览` 会提前显示字数与预估大小（TXT 按约 3 字节/字估算，实际以文件为准）。
 进度推送默认至少间隔 30 秒且只在百分比变化时发送，可用 `progressNotifyInterval` 调整。
 QQ 官方的结果用「序号」按钮，标签只有数字；截图用 `load` 事件（不等 networkidle0），失败自动降级文字。
 `debug: true` 的日志走 INFO 级别，容器默认日志就能看到 `[tnd]` 行。

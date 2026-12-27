@@ -126,11 +126,19 @@ const server = http.createServer(async (req, res) => {
       const value = NET.badCookie ? 'bad' : 'ok'
       return send(res, 200, { ok: true, locked: true }, { 'set-cookie': 'tomato_session=' + value + '; Path=' + (NET.basePath || '') + '/; HttpOnly' })
     }
-    if (path === '/api/status') return send(res, 200, { locked: !!LOCKED.password, save_dir: SAVE_DIR, version: 'test' })
+    if (path === '/api/status') return send(res, 200, { locked: !!LOCKED.password, save_dir: SAVE_DIR, version: '2.5.3' })
     if (path === '/api/config/full') return send(res, 200, { save_path: '', novel_format: 'txt' })
     if (!authed) { if (process.env.TRACE) console.log('  401', req.method, path, 'cookie=', req.headers.cookie || '(none)', 'need=', JSON.stringify(LOCKED.password)); return send(res, 401, { error: 'locked' }) }
 
-    if (path === '/api/search') return send(res, 200, { items: search(url.searchParams.get('q') || '') })
+    if (path === '/api/search') {
+      const items = search(url.searchParams.get('q') || '').map((book) => ({
+        book_id: book.book_id,
+        title: book.book_name,
+        author: book.author,
+        raw: { word_number: 600000 },
+      }))
+      return send(res, 200, { items })
+    }
     const previewMatch = path.match(/^\/api\/preview\/(\d+)$/)
     if (previewMatch) {
       const book = BOOKS[previewMatch[1]]
@@ -252,6 +260,7 @@ async function main() {
   const a = await boot()
   let replies = await a.client.receive('tnd 搜索 测试')
   assert.ok(replies.some((r) => r.includes('搜索「测试」')), '搜索没有返回结果: ' + replies)
+  assert.ok(replies.join('').includes('约 1.7 MB'), 'TND 2.5.3 搜索 raw.word_number 未显示预估大小: ' + replies.join(' | '))
   assert.ok(replies.every((r) => r.length <= 600), '文本未按 maxTextLength 分片')
 
   console.log('2. 预览')
@@ -259,6 +268,7 @@ async function main() {
   assert.ok(replies.join('').includes('测试小说甲'), '预览内容缺失')
   assert.ok(replies.join('').includes('章节：30'))
   assert.ok(replies.join('').includes('字数：30000'), '预览没显示字数')
+  assert.ok(replies.join('').includes('预计大小：约 87.9 KB'), '预览未显示预计大小: ' + replies.join(' | '))
 
   console.log('3. 非法序号')
   const fresh = await boot()
