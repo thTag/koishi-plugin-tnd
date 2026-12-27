@@ -70,6 +70,11 @@ plugins:
     cleanupJob: true                 # 完成后删除服务端任务记录
     cooldown: 15                     # 同用户下载冷却 (秒)，0 关闭
     maxConcurrentJobs: 1             # 并行下载数；TND 2.4.17+ / 2.5.x 只允许 1 个活跃任务
+    usageLogEnabled: false           # 用户触发下载时发送使用记录
+    usageLogGroups: []               # 接收记录的群号，如 ["123456"] 或 ["onebot:123456"]
+    usageLogUsers: []                # 接收记录的个人号，如 ["114514"] 或 ["onebot:114514"]
+    usageLogNickname: true           # 记录里附带用户昵称
+    usageLogTimeZone: Asia/Shanghai  # 记录时间时区
     quickDownload: true              # 搜索后直接回数字即可下载
     autoDownload: true               # 消息里直接发番茄链接/book_id 时自动下载
     linkNotice: true                 # 检测到番茄链接先发送解析提示
@@ -89,6 +94,20 @@ plugins:
 | `url` | 只给直链，由 OneBot 实现自行下载 |
 | `file` | 先下载到本机临时文件再上传，兼容性最好 |
 | `base64` | 转 base64://，小文件可用，大文件吃内存 |
+
+### 使用记录
+
+开启 `usageLogEnabled` 并配置 `usageLogGroups` / `usageLogUsers` 后，每次**任务真正开始下载**时（排队任务在轮到它时）向这些目标发送一条：
+
+```
+[2026-12-27 14:53] [tnd] 用户(114514/昵称) 群(123456) 目标(7000000000000000001): 书名 区间(1-50)
+```
+
+- 私聊触发时不显示 `群(...)`；`区间(...)` 仅在指定 `--range` 时出现。
+- 目标可填多个；群和目标个人都填原始 QQ 号即可，插件会自动区分群聊/私聊。
+- 跨平台/多机器人时可加平台前缀：群 `onebot:123456`，个人 `onebot:114514`；不写平台则使用触发下载的机器人。
+- OneBot 私聊会自动补 `private:` 前缀；其他平台先按原频道 ID 发送，失败再尝试 `private:`。
+- 记录发送失败只写插件 warn 日志，不会影响下载；启用但未配置目标时也会提示一次。
 
 ## 使用
 

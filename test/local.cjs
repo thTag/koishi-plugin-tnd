@@ -17,6 +17,7 @@ const LOCKED = { password: '' }
 const NET = { basePath: '', allowHost: true, badCookie: false }
 const uploads = []
 const cancels = []
+const usageLogs = []
 
 const BOOKS = {
   '7000000000000000001': { title: '测试小说甲', chapters: 30, behaviour: 'ok' },
@@ -241,6 +242,14 @@ async function boot(overrides = {}) {
   bot.internal = {
     uploadPrivateFile: async (target, file, name) => { uploads.push({ target, file, name, direct: true }) },
     uploadGroupFile: async (target, file, name) => { uploads.push({ target, file, name, direct: false }) },
+  }
+  const originalSendMessage = bot.sendMessage.bind(bot)
+  bot.sendMessage = async (channelId, content, referrer, options) => {
+    if (!options) {
+      usageLogs.push({ channelId, content: String(content) })
+      return []
+    }
+    return originalSendMessage(channelId, content, referrer, options)
   }
   const client = app.mock.client('10001')
   client.event.platform = 'onebot'
@@ -622,6 +631,50 @@ async function main() {
     const st = await api.status()
     assert.strictEqual(st.locked, true, '请求头密码没生效')
   } finally { LOCKED.password = ''; NET.badCookie = false }
+
+  console.log('27. 使用记录')
+  const usageMod = require('../lib/usage.js')
+  assert.strictEqual(
+    usageMod.formatUsageTime(new Date('2026-12-27T06:53:00Z'), 'Asia/Shanghai'),
+    '2026-12-27 14:53',
+    '使用记录时区换算错误',
+  )
+  assert.strictEqual(
+    usageMod.formatUsageLog(
+      { userId: '114514', guildId: '123456', author: { name: '测试用户' } },
+      { book_id: '7000000000000000001', title: '测试小说甲' },
+      { usageLogNickname: true, usageLogTimeZone: 'Asia/Shanghai' },
+      { start: 1, end: 2 },
+      new Date('2026-12-27T06:53:00Z'),
+    ),
+    '[2026-12-27 14:53] [tnd] 用户(114514/测试用户) 群(123456) 目标(7000000000000000001): 测试小说甲 区间(1-2)',
+  )
+  const logged = await boot({
+    usageLogEnabled: true,
+    usageLogGroups: ['onebot:20001'],
+    usageLogUsers: ['30001'],
+    usageLogNickname: false,
+    usageLogTimeZone: 'Asia/Shanghai',
+  })
+  await logged.second.receive('tnd 搜索 测试')
+  usageLogs.length = 0
+  await logged.second.receive('tnd 下载 1 --range 1-1')
+  await sleep(120)
+  assert.strictEqual(usageLogs.length, 2, '使用记录应发到群和私聊两个目标: ' + JSON.stringify(usageLogs))
+  const groupLog = usageLogs.find((item) => item.channelId === '20001')
+  const userLog = usageLogs.find((item) => item.channelId === 'private:30001')
+  assert.ok(groupLog, '群目标没收到使用记录')
+  assert.ok(userLog, '私聊目标没收到使用记录: ' + JSON.stringify(usageLogs))
+  assert.strictEqual(groupLog.content, userLog.content)
+  assert.match(groupLog.content, /^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}\] \[tnd\] 用户\(10001\) 群\(777\) 目标\(7000000000000000001\): 测试小说甲 区间\(1-1\)$/)
+  usageLogs.length = 0
+  await logged.client.receive('tnd 搜索 测试')
+  await logged.client.receive('tnd 下载 1 --range 1-1')
+  await sleep(120)
+  const privateLog = usageLogs.find((item) => item.channelId === '20001')
+  assert.ok(privateLog, '私聊触发下载时没发记录')
+  assert.ok(!privateLog.content.includes('群('), '私聊触发时不应带群号: ' + privateLog.content)
+  assert.match(privateLog.content, /^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}\] \[tnd\] 用户\(10001\) 目标\(7000000000000000001\): 测试小说甲 区间\(1-1\)$/)
 
   console.log('\nALL LOCAL TESTS PASSED')
 }

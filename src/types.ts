@@ -16,6 +16,11 @@ export interface TndConfig {
   progressNotify?: boolean
   cooldown: number
   maxConcurrentJobs: number
+  usageLogEnabled?: boolean
+  usageLogGroups?: string[]
+  usageLogUsers?: string[]
+  usageLogNickname?: boolean
+  usageLogTimeZone?: string
   maxTextLength: number
   enableImage: boolean
   imageWidth: number

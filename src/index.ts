@@ -17,6 +17,7 @@ import {
   textResult,
 } from './render'
 import { friendlySendError, sendNovelFile } from './transfer'
+import { sendUsageLog } from './usage'
 
 export const name = 'novel-downloader'
 // puppeteer 是可选依赖：装了就能出图，没装自动降级为文字。
@@ -48,6 +49,11 @@ export const Config: Schema<Config> = Schema.object({
   progressNotify: Schema.boolean().default(true).description('是否推送下载进度（关闭后只在完成或失败时回复）'),
   cooldown: Schema.number().default(15).description('同一用户两条下载命令的最小间隔 (秒)，0 关闭'),
   maxConcurrentJobs: Schema.number().default(1).min(1).description('全局并行下载数；TND 2.4.17+ / 2.5.x 服务端只允许 1 个活跃任务，插件会自动串行'),
+  usageLogEnabled: Schema.boolean().default(false).description('开启使用记录：用户触发下载时向指定群组/个人发送一条记录'),
+  usageLogGroups: Schema.array(Schema.string()).default([]).description('接收使用记录的群号，可填多个；跨平台/多机器人用 平台:群号，如 onebot:123456'),
+  usageLogUsers: Schema.array(Schema.string()).default([]).description('接收使用记录的个人号，可填多个；跨平台/多机器人用 平台:用户号，如 onebot:114514'),
+  usageLogNickname: Schema.boolean().default(true).description('使用记录中附带用户昵称（昵称与用户号相同时省略）'),
+  usageLogTimeZone: Schema.string().default('Asia/Shanghai').description('使用记录时间所用时区（IANA 名称，如 Asia/Shanghai）'),
   maxTextLength: Schema.number().default(1800).min(200).description('单条消息最大字符数'),
   enableImage: Schema.boolean().default(false).description('将搜索结果渲染为图片（需要 koishi-plugin-puppeteer）'),
   imageWidth: Schema.number().default(800).description('图片宽度'),
@@ -431,6 +437,11 @@ export function apply(ctx: Context, config: Config) {
         : (resolved as BookItem)
 
       const range = parseRange(options?.range, preview?.chapter_count)
+      if (config.usageLogEnabled) {
+        void sendUsageLog(ctx, session, book, config, range || undefined).catch((e: any) => {
+          ctx.logger.warn('使用记录发送异常: %s', e?.message || e)
+        })
+      }
       const job = await api.createJob(book.book_id, range || undefined)
       lastUsed.set(userId, Date.now())
       activeJobs.set(userId, { id: job.id, cancelled: false })
