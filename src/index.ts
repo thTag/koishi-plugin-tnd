@@ -47,7 +47,7 @@ export const Config: Schema<Config> = Schema.object({
   linkNoticeText: Schema.string().default('检测到番茄小说链接，正在解析').description('解析提示的文本（linkNotice 开启时生效）'),
   progressNotify: Schema.boolean().default(true).description('是否推送下载进度（关闭后只在完成或失败时回复）'),
   cooldown: Schema.number().default(15).description('同一用户两条下载命令的最小间隔 (秒)，0 关闭'),
-  maxConcurrentJobs: Schema.number().default(3).min(1).description('全局同时进行的下载任务上限'),
+  maxConcurrentJobs: Schema.number().default(3).min(1).description('全局同时进行的下载任务上限；同一用户始终串行排队，设为 1 则所有用户也串行'),
   maxTextLength: Schema.number().default(1800).min(200).description('单条消息最大字符数'),
   enableImage: Schema.boolean().default(false).description('将搜索结果渲染为图片（需要 koishi-plugin-puppeteer）'),
   imageWidth: Schema.number().default(800).description('图片宽度'),
@@ -63,7 +63,9 @@ export function apply(ctx: Context, config: Config) {
   const searchCache = new Map<string, { items: BookItem[]; at: number }>()
   const previewCache = new Map<string, { preview: Preview; at: number }>()
   const lastUsed = new Map<string, number>()
-  const perUserJobs = new Map<string, number>()
+  // 同一用户串行下载：当前任务占用 busyUsers，后续任务进 downloadQueues 排队
+  const busyUsers = new Set<string>()
+  const downloadQueues = new Map<string, { session: any; target: string; options: any }[]>()
   // 用户 -> 正在跑的任务，供 tnd 取消 使用
   const activeJobs = new Map<string, { id: number; cancelled: boolean }>()
   let runningJobs = 0
@@ -404,15 +406,16 @@ export function apply(ctx: Context, config: Config) {
   })
 
   // ========== 下载 ==========
-  async function runDownload(session: any, target: string, options: any = {}) {
-    if (!target) return '用法：tnd 下载 序号 [--range 1-50]'
-    await notifyLinkDetected(session, target)
+  async function executeDownload(session: any, target: string, options: any = {}, fromQueue = false) {
     const userId = String(session?.userId || 'global')
 
     try {
-      guardCooldown(userId)
-      if (runningJobs >= config.maxConcurrentJobs) throw new TndError('当前下载任务已满，请稍后再试')
-      if ((perUserJobs.get(userId) || 0) >= 1) throw new TndError('你已有下载任务在进行中')
+      await notifyLinkDetected(session, target)
+      if (!fromQueue) guardCooldown(userId)
+      if (runningJobs >= config.maxConcurrentJobs) {
+        if (!fromQueue) throw new TndError('当前下载任务已满，请稍后再试')
+        while (runningJobs >= config.maxConcurrentJobs) await sleep(300)
+      }
 
       const resolved = await resolveTarget(session, target)
       const preview = 'book_name' in resolved ? resolved : null
@@ -423,7 +426,6 @@ export function apply(ctx: Context, config: Config) {
       const range = parseRange(options?.range, preview?.chapter_count)
       const job = await api.createJob(book.book_id, range || undefined)
       lastUsed.set(userId, Date.now())
-      perUserJobs.set(userId, 1)
       activeJobs.set(userId, { id: job.id, cancelled: false })
       runningJobs++
 
@@ -467,13 +469,48 @@ export function apply(ctx: Context, config: Config) {
         const active = activeJobs.get(userId)
         if (active?.id === job.id) activeJobs.delete(userId)
         runningJobs = Math.max(runningJobs - 1, 0)
-        perUserJobs.delete(userId)
       }
     } catch (e: any) {
       if (e instanceof TndError) return e.message === '下载已取消' ? '' : e.message
       ctx.logger.warn('下载失败: %s', e.message)
       return `下载失败: ${e.message}`
     }
+  }
+
+  /** 依次处理某用户排队的下载任务。 */
+  async function drainDownloadQueue(userId: string) {
+    try {
+      while (true) {
+        const queue = downloadQueues.get(userId)
+        if (!queue?.length) break
+        const task = queue.shift()!
+        if (!queue.length) downloadQueues.delete(userId)
+        const result = await executeDownload(task.session, task.target, task.options, true)
+        if (result) await task.session?.send(result).catch(() => {})
+      }
+    } finally {
+      busyUsers.delete(userId)
+    }
+  }
+
+  async function runDownload(session: any, target: string, options: any = {}) {
+    if (!target) return '用法：tnd 下载 序号 [--range 1-50]'
+    const userId = String(session?.userId || 'global')
+    if (busyUsers.has(userId)) {
+      const queue = downloadQueues.get(userId) || []
+      queue.push({ session, target, options })
+      downloadQueues.set(userId, queue)
+      return `📚 已加入下载队列（前面还有 ${queue.length} 个任务），当前任务完成后会自动开始`
+    }
+    busyUsers.add(userId)
+    let result: any
+    try {
+      result = await executeDownload(session, target, options)
+    } finally {
+      if (downloadQueues.get(userId)?.length) void drainDownloadQueue(userId)
+      else busyUsers.delete(userId)
+    }
+    return result
   }
 
   const downloadCmd = tnd.subcommand('.下载 <target>', '下载小说')

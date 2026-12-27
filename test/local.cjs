@@ -305,12 +305,18 @@ async function main() {
   replies = await a.client.receive('tnd 下载 7000000000000000099')
   assert.ok(replies.join('').includes('风控校验失败'), '失败原因未透传: ' + replies)
 
-  console.log('8. 并发限制')
-  const p1 = a.client.receive('tnd 下载 7000000000000000001 --range 1-1')
+  console.log('8. 同一用户串行排队')
+  const queuedApp = await boot({ cooldown: 0, jobTimeout: 900, initialWait: 50, pollInterval: 100, progressNotifyInterval: 5000 })
+  uploads.length = 0
+  const p1 = queuedApp.client.receive('tnd 下载 7000000000000000098 --range 1-1')
   await sleep(150)
-  replies = await a.second.receive('tnd 下载 7000000000000000002 --range 1-1')
-  assert.ok(replies.join('').includes('已有下载任务在进行中'), '并发未拦截: ' + replies)
+  replies = await queuedApp.second.receive('tnd 下载 7000000000000000002 --range 1-1')
+  assert.ok(replies.join('').includes('已加入下载队列'), '第二个任务未排队: ' + replies)
   await p1
+  const queueDeadline = Date.now() + 3000
+  while (!uploads.length && Date.now() < queueDeadline) await sleep(50)
+  assert.strictEqual(uploads.length, 1, '排队任务没有自动执行')
+  assert.strictEqual(uploads[0].name, '测试小说乙.txt')
 
   console.log('9. 冷却')
   const cooled = await boot({ cooldown: 30 })
